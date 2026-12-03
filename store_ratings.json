@@ -1,0 +1,20 @@
+{
+  "fetched": "2026-12-03",
+  "play_store": {
+    "average": 4.7581964,
+    "ratings": 2155411,
+    "written_reviews": 221698,
+    "histogram": {
+      "1": 61255,
+      "2": 8730,
+      "3": 24144,
+      "4": 201681,
+      "5": 1859598
+    },
+    "installs": 43307227
+  },
+  "app_store": {
+    "average": 4.77529,
+    "ratings": 1256902
+  }
+}
