@@ -9,6 +9,7 @@ Hinglish). Tags are a fast first pass, not ground truth — always read the quot
 import html
 import json
 import os
+import math
 import re
 from collections import Counter
 
@@ -32,7 +33,8 @@ QUESTIONS = {
     1: "What do customers expect after booking is complete?",
     2: "How do they decide a home service is needed?",
     3: "Who do they turn to when they need the same service again?",
-    4: "How do customers describe why they did or did not rebook?",
+    "4a": "Why do customers rebook? (what 4–5★ store reviews say)",
+    "4b": "Why don't customers rebook? (what 1–2★ store reviews say)",
     5: "What do they do outside the app (local providers, WhatsApp, neighbours)?",
     6: "What separates returners from non-returners in their own words?",
     7: "How do patterns differ by service category or city?",
@@ -346,6 +348,22 @@ def theme_share_table(frame, themes):
 
 def evidence_tag(count):
     return '<span class="thin">thin evidence</span>' if count < 10 else ""
+
+
+REBOOK_PHRASES = {  # keyword phrases added for Q4a (not engine themes); marked * in the chart
+    "Good work or job*": r"(?:good|excellent|great|nice|best|amazing|superb|perfect|wonderful)\W+(?:work|job|cleaning|result)",
+    "Polite or on time*": r"well[- ]?(?:mannered|trained|behaved)|polite|punctual|on[- ]?time|courteous|respectful|timely",
+    "Would recommend*": r"recommend",
+}
+
+
+def sign_test_p(a, b):
+    """Two-sided exact sign test on rows that carry only one of two themes (a vs b)."""
+    n = a + b
+    if n == 0:
+        return 1.0
+    k = min(a, b)
+    return min(1.0, 2 * sum(math.comb(n, i) for i in range(k + 1)) / 2 ** n)
 
 
 TOKEN_RX = re.compile(r"[a-z][a-z']{2,}")
@@ -722,6 +740,52 @@ with tab_rq:
             st.markdown(f"{len(known):,} reviews name a service category (most often: "
                         + ", ".join(f"{k} ({v})" for k, v in top.items())
                         + f"); only {cities} name a city. See the **Category & city** tab.")
+            st.divider()
+            continue
+        if qid in ("4a", "4b"):
+            rated = df[(df["channel"] != "YouTube") & df["rating"].notna()]
+            sub = rated[rated["rating"] >= 4] if qid == "4a" else rated[rated["rating"] <= 2]
+            n = len(sub)
+            st.caption(f"Based on {n:,} star-rated Play Store and App Store reviews "
+                       f"({'4–5★' if qid == '4a' else '1–2★'}); 3★ and YouTube are left out. Shares are % of these reviews.")
+            if n == 0:
+                st.info("No reviews in the current selection.")
+                st.divider()
+                continue
+            if qid == "4a":
+                eng = ["Praise & satisfaction", "Trigger: routine & upkeep", "Repeat use of the app"]
+                rows = [(t, int(sub[t].sum())) for t in eng]
+                low = sub["text"].astype(str).str.lower()
+                rows += [(k, int(low.str.contains(rx, regex=True).sum())) for k, rx in REBOOK_PHRASES.items()]
+            else:
+                rows = [(t, int(sub[t].sum())) for t in COMPLAINT_THEMES]
+            tbl = (pd.DataFrame(rows, columns=["theme", "count"]).assign(share=lambda d: d["count"] / n * 100)
+                   .sort_values("count", ascending=True))
+            fig = px.bar(tbl, x="share", y="theme", orientation="h", text="count",
+                         color="theme", color_discrete_sequence=[ORANGE, "#A48CF0", "#D9CFFA", "#000000", "#555555"])
+            fig.update_traces(hovertemplate="<b>%{y}</b><br>%{x:.1f}% · %{text} reviews<extra></extra>",
+                              textposition="outside", cliponaxis=False)
+            fig.update_layout(showlegend=False, xaxis_title="% of these reviews", yaxis_title="")
+            st.plotly_chart(style_fig(fig, height=70 + 46 * len(tbl)), key=f"rq_{qid}")
+            if qid == "4a":
+                st.markdown("**Thin evidence.** Customers praise the work, but few reviews mention using Urban Company "
+                            "again, so reviews rarely say why people came back. Rows marked * are keyword phrases added "
+                            "for this question, not engine themes.")
+            else:
+                top = tbl.sort_values("count", ascending=False)["theme"].tolist()
+                a, b = top[0], top[1]
+                only_a = int((sub[a] & ~sub[b]).sum())
+                only_b = int((sub[b] & ~sub[a]).sum())
+                p = sign_test_p(only_a, only_b)
+                verdict = "a clear leader" if p < 0.05 else "no clear leader"
+                st.markdown(f"**{a}** leads, ahead of **{b}**: {verdict} (sign test on reviews that mention only one "
+                            f"of the two, p = {p:.3f}). This shows the order is not chance in this sample, not that it "
+                            "holds for all customers.")
+            for t in tbl.sort_values("count", ascending=False)["theme"]:
+                if t in THEMES:
+                    cnt = int(sub[t].sum())
+                    with st.expander(f"{t} — {cnt} mentions" + (" (thin evidence)" if cnt < 10 else "")):
+                        show_quotes(sub[sub[t]], 4, THEMES[t]["rx"])
             st.divider()
             continue
         themes = [t for t in THEME_NAMES if qid in THEMES[t]["q"]]
